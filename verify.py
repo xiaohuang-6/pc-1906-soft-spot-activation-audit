@@ -53,6 +53,68 @@ def ref_Q(x, T):
     return s * h / 3.0
 
 
+def lambert_w0(z):
+    if z == 0.0:
+        return 0.0
+    if z < 1.0:
+        w = z
+    else:
+        L = math.log(z)
+        w = L - math.log(L) if L > 1.0 else L
+    for _ in range(100):
+        ew = math.exp(w)
+        f = w * ew - z
+        dw = f / (ew * (w + 1.0) - (w + 2.0) * f / (2.0 * w + 2.0))
+        w -= dw
+        if abs(dw) < 1e-14 * (1.0 + abs(w)):
+            break
+    return w
+
+
+def kr24_xa_eq14_printed(T, rate, alpha=1.5):
+    arg = (1.0 / (alpha - 1.0)) * (T / ((alpha * rate) ** alpha)) ** (1.0 / (alpha - 1.0))
+    return (((alpha - 1.0) / alpha) * T * lambert_w0(arg)) ** (1.0 / alpha)
+
+
+def kr24_xa_eq70_72_mode(T, rate, alpha=1.5):
+    arg = (alpha / (alpha - 1.0)) * (T / ((alpha * rate) ** alpha)) ** (1.0 / (alpha - 1.0))
+    return (((alpha - 1.0) / alpha) * T * lambert_w0(arg)) ** (1.0 / alpha)
+
+
+def kr24_eq13_exact_mean_fast(T, rate):
+    tmax = math.sqrt(max(0.5, (40.0 * T) ** (2.0 / 3.0)))
+    N = 1600
+    h = tmax / N
+    ts = [k * h for k in range(N + 1)]
+    gs = [2.0 * t * math.exp(-(t * t * t) / T) if (t * t * t) / T < 700.0 else 0.0 for t in ts]
+    Q = [0.0] * (N + 1)
+    for k in range(N - 2, -1, -2):
+        Q[k] = Q[k + 2] + (h / 3.0) * (gs[k] + 4.0 * gs[k + 1] + gs[k + 2])
+        Q[k + 1] = Q[k + 2] + (h / 12.0) * (-gs[k] + 8.0 * gs[k + 1] + 5.0 * gs[k + 2])
+    ex = 0.0
+    pth = 0.0
+    for k in range(N + 1):
+        t = ts[k]
+        q = Q[k] / rate
+        pdf_t = (gs[k] / rate) * math.exp(-q) if q < 700.0 else 0.0
+        wt = 1.0 if (k == 0 or k == N) else (4.0 if (k % 2 == 1) else 2.0)
+        ex += wt * (t * t) * pdf_t
+        pth += wt * pdf_t
+    ex *= h / 3.0
+    pth *= h / 3.0
+    return (ex / pth) if pth > 0.0 else 0.0
+
+
+def ols_origin(xs, ys):
+    sxx = sum(x * x for x in xs)
+    sxy = sum(x * y for x, y in zip(xs, ys))
+    A = sxy / sxx
+    my = sum(ys) / len(ys)
+    sst = sum((y - my) ** 2 for y in ys)
+    sse = sum((y - A * x) ** 2 for x, y in zip(xs, ys))
+    return A, (1.0 - sse / sst if sst > 0 else 1.0), math.sqrt(sse / len(ys))
+
+
 def iso_exact_Ex(T, rate):
     xmax = max(0.3, (40.0 * T) ** (2.0 / 3.0))
     N = 400
@@ -129,6 +191,63 @@ def main():
         ok(all(b[0] <= 6 for b in sh["missed_bins"]), "archive sh%d missed events not in smallest bins" % i)
     ok(arc["sh1"]["missed_events"] == 4 and arc["sh2"]["missed_events"] == 4 and arc["sh3"]["missed_events"] == 37,
        "archive missed event counts mismatch")
+
+    # 5b. Direct raw archive verification (archive/manifest.json, archive/solve.cpp, archive/results_0..3.json.gz)
+    arch_dir = os.path.join(repo, "archive")
+    man_path = os.path.join(arch_dir, "manifest.json")
+    man_bytes = open(man_path, "rb").read()
+    man = json.loads(man_bytes.decode("utf-8"), parse_constant=reject_const)
+    ok(hashlib.sha256(man_bytes).hexdigest() == summary["archive_manifest_sha256"], "archive manifest SHA-256 mismatch")
+    orig_cpp_bytes = open(os.path.join(repo, man["source_file"]["path"]), "rb").read()
+    orig_cpp_sha = hashlib.sha256(orig_cpp_bytes).hexdigest()
+    ok(len(orig_cpp_bytes) == man["source_file"]["bytes"]
+       and orig_cpp_sha == man["source_file"]["sha256"] == summary["archive_solve_cpp_sha256"],
+       "archive/solve.cpp SHA-256 or byte count mismatch")
+    orig_lines = orig_cpp_bytes.decode("utf-8").splitlines()
+    ok("un()>=-expm1(-pow(gap,1.5)/T)" in orig_lines[57], "archive/solve.cpp line 58 bug marker missing")
+    ok("for(int j=-3;j<=3;j++)for(int l=-3;l<=3;l++)" in orig_lines[61], "archive/solve.cpp line 62 trunc loop missing")
+    ok('s.find(":nan")' in orig_lines[26] and ":-inf" not in orig_lines[26], "archive/solve.cpp line 27 guard check failed")
+    ok("clamp(int(floor(gap*40))+1,0,41)" in orig_lines[56], "archive/solve.cpp line 57 bin check failed")
+    ok("*max_element(activity.begin(),activity.end())" in orig_lines[72], "archive/solve.cpp line 73 maxact check failed")
+
+    arch_rep_total = 0
+    for sm in man["shards"]:
+        gz_bytes = open(os.path.join(repo, sm["path"]), "rb").read()
+        ok(len(gz_bytes) == sm["compressed_bytes"]
+           and hashlib.sha256(gz_bytes).hexdigest() == sm["compressed_sha256"],
+           "archive shard compressed SHA-256 mismatch: " + sm["path"])
+        un_bytes = gzip.decompress(gz_bytes)
+        ok(len(un_bytes) == sm["uncompressed_bytes"]
+           and hashlib.sha256(un_bytes).hexdigest() == sm["uncompressed_sha256"],
+           "archive shard uncompressed SHA-256 mismatch: " + sm["path"])
+        sd = json.loads(un_bytes.decode("utf-8"), parse_constant=reject_const)
+        reps = sd["replicas"]
+        sh_i = sm["shard"]
+        ash = arc["sh%d" % sh_i]
+        arch_rep_total += len(reps)
+        ok(len(reps) == sm["n_reps"] == ash["n_reps"], "archive shard replica count mismatch sh%d" % sh_i)
+        tot_tr = sum(sum(r["samples"]) for r in reps)
+        tot_fi = sum(sum(r["events"]) for r in reps)
+        t_max_r = max(r["trace"][-1][0] for r in reps)
+        max_bal = max(abs(r["trace"][-1][1] - (r["trace"][-1][0] * r["rate"] - r["trace"][-1][2])) for r in reps)
+        ok(tot_tr == ash["tot_tries"] and tot_fi == ash["tot_fires"] and (tot_tr - tot_fi) == ash["missed_events"],
+           "archive raw recomputation tries/fires mismatch sh%d" % sh_i)
+        ok(t_max_r == ash["t_max_recorded"] and abs(max_bal - ash["max_balance_err"]) < 1e-15,
+           "archive raw recomputation t_max/balance mismatch sh%d" % sh_i)
+        if sh_i >= 1:
+            mb = [
+                [b, sum(r["samples"][b] for r in reps), sum(r["events"][b] for r in reps)]
+                for b in range(42)
+                if sum(r["samples"][b] for r in reps) != sum(r["events"][b] for r in reps)
+            ]
+            mre = max(abs(r["trace"][-1][1] - 1.25 * r["rate"]) / (1.25 * r["rate"]) for r in reps)
+            ok(mb == ash["missed_bins"], "archive raw missed_bins mismatch sh%d" % sh_i)
+            ok(abs(mre - ash["max_rel_err_1p25_rate"]) < 1e-15, "archive raw max_rel_err mismatch sh%d" % sh_i)
+            ok(sorted(set(r["trace"][-1][4] for r in reps)) == ash["last_ne_set"]
+               and sorted(set(r["trace"][-1][5] for r in reps)) == ash["last_mech_set"]
+               and sorted(set(r["trace"][-1][6] for r in reps)) == ash["last_maxact_set"],
+               "archive raw last-block sets mismatch sh%d" % sh_i)
+    ok(arch_rep_total == man["total_replicas"] == 512, "archive raw total replica count != 512")
 
     # 6. Parity checks
     par = raw["parity"]
@@ -272,6 +391,69 @@ def main():
     _, _, r2_av_l, _ = ols_fit(av_l, av_y)
     ok(r2_av_ds > 0.88 and r2_av_x > 0.84 and r2_av_l < 0.05, "avalanche collapse contrast failed")
 
+    # 12b. Direct KR24 (arXiv:2404.08220) Eqs. (13), (14), (17), (24), (25), (70), (72) recomputation
+    kr = summary["scaling_analysis"]["kr24_comparison"]
+    ok(len(ds_th_pts) == kr["n_points"] == 68, "KR24 point count != 68")
+    xa_th_pts = [
+        sum(r["xact_mean"] for r in dss[t]["replicas"]) / len(dss[t]["replicas"])
+        for t in c_tags
+        if (sum(r["stress_ss"] for r in dss[t]["replicas"]) / len(dss[t]["replicas"])) < sigma_c0 - 0.005
+        and (sum(r["f_trig_mech_ss"] for r in dss[t]["replicas"]) / len(dss[t]["replicas"])) < 0.2
+    ]
+    for key, fn, is_orig in [
+        ("kr24_eq14_printed_eq24_2param", kr24_xa_eq14_printed, False),
+        ("kr24_eq14_printed_eq24_origin", kr24_xa_eq14_printed, True),
+        ("kr24_eq70_72_exact_mode_eq24_2param", kr24_xa_eq70_72_mode, False),
+        ("kr24_eq70_72_exact_mode_eq24_origin", kr24_xa_eq70_72_mode, True),
+        ("kr24_eq13_exact_mean_eq24_2param", kr24_eq13_exact_mean_fast, False),
+        ("kr24_eq13_exact_mean_eq24_origin", kr24_eq13_exact_mean_fast, True),
+    ]:
+        xs_k = [fn(T, rt) for T, rt, _ in ds_th_pts]
+        if is_orig:
+            A_k, r2_k, rmse_k = ols_origin(xs_k, ys_js)
+            ok(abs(r2_k - kr[key]["r2"]) < 1e-6 and abs(A_k - kr[key]["A"]) < 1e-6 and abs(rmse_k - kr[key]["rmse"]) < 1e-6,
+               "KR24 origin fit mismatch: " + key)
+        else:
+            sl_k, ic_k, r2_k, rmse_k = ols_fit(xs_k, ys_js)
+            ok(abs(r2_k - kr[key]["r2"]) < 1e-6 and abs(sl_k - kr[key]["slope"]) < 1e-6
+               and abs(ic_k - kr[key]["intercept"]) < 1e-6 and abs(rmse_k - kr[key]["rmse"]) < 1e-6,
+               "KR24 2-param fit mismatch: " + key)
+    r2_kr_printed = kr["kr24_eq14_printed_eq24_2param"]["r2"]
+    r2_kr_exact = kr["kr24_eq70_72_exact_mode_eq24_2param"]["r2"]
+    ok(r2_kr_printed > 0.9979 and r2_kr_exact > r2_kr_printed > r2_js,
+       "KR24 Eq.(14)/Eq.(70,72)+Eq.(24) should outperform submitted JS/CCL")
+    # Also check fine-grid JS/CCL & CCL Eq. (25)
+    c_jf = kr["js_ccl_2_3_fine_grid_3param"]["c"]
+    _, _, r2_jf, _ = ols_fit([(T * math.log(c_jf * (T ** (2.0 / 3.0)) / rt)) ** (2.0 / 3.0) for T, rt, _ in ds_th_pts], ys_js)
+    ok(abs(r2_jf - kr["js_ccl_2_3_fine_grid_3param"]["r2"]) < 1e-6, "JS/CCL fine-grid R2 mismatch")
+    c_25 = kr["ccl_eq25_T5_6_fine_grid_3param"]["c"]
+    _, _, r2_25, _ = ols_fit([(T * math.log(c_25 * (T ** (5.0 / 6.0)) / rt)) ** (2.0 / 3.0) for T, rt, _ in ds_th_pts], ys_js)
+    ok(abs(r2_25 - kr["ccl_eq25_T5_6_fine_grid_3param"]["r2"]) < 1e-6, "CCL Eq.(25) R2 mismatch")
+    # Check xact vs KR24
+    for key, fn in [
+        ("xact_sim_vs_kr24_eq14_printed", kr24_xa_eq14_printed),
+        ("xact_sim_vs_kr24_eq70_72_exact_mode", kr24_xa_eq70_72_mode),
+        ("xact_sim_vs_kr24_eq13_exact_mean", kr24_eq13_exact_mean_fast),
+    ]:
+        _, _, r2_xk, _ = ols_fit([fn(T, rt) for T, rt, _ in ds_th_pts], xa_th_pts)
+        ok(abs(r2_xk - kr[key]["r2"]) < 1e-6, "KR24 xact fit mismatch: " + key)
+    # Check KR24 Eq.(17)/(19) avalanche collapse (S and S-1)
+    av_pairs = [
+        (dss[t]["T"], dss[t]["rate"],
+         sum(r["mean_S_ss"] for r in dss[t]["replicas"]) / len(dss[t]["replicas"]))
+        for t in c_tags
+        if (sum(r["f_trig_mech_ss"] for r in dss[t]["replicas"]) / len(dss[t]["replicas"])) < 0.02
+        and 1.02 < (sum(r["mean_S_ss"] for r in dss[t]["replicas"]) / len(dss[t]["replicas"])) < 6.0
+    ]
+    avc = summary["scaling_analysis"]["avalanche_collapse"]
+    sl_s_km, _, r2_s_km, _ = ols_fit([math.log(kr24_xa_eq70_72_mode(T, rt)) for T, rt, _ in av_pairs], [math.log(S) for _, _, S in av_pairs])
+    ok(abs(r2_s_km - avc["S_vs_kr24_eq70_72_mode"]["r2"]) < 1e-6
+       and abs(sl_s_km - avc["S_vs_kr24_eq70_72_mode"]["slope"]) < 1e-6, "avalanche S vs KR24 mode mismatch")
+    sl_s_kp, _, r2_s_kp, _ = ols_fit([math.log(kr24_xa_eq14_printed(T, rt)) for T, rt, _ in av_pairs], [math.log(S) for _, _, S in av_pairs])
+    ok(abs(r2_s_kp - avc["S_vs_kr24_eq14_printed"]["r2"]) < 1e-6
+       and abs(sl_s_kp - avc["S_vs_kr24_eq14_printed"]["slope"]) < 1e-6, "avalanche S vs KR24 printed mismatch")
+    ok(r2_s_km > 0.95 and abs(sl_s_km + 0.57) < 0.05, "avalanche S vs KR24 mode slope far from -theta")
+
     # 13. Suite D: truncation suppresses shear banding and avalanche fraction at age=0.45
     dp = sds["D_picard_age045_T006_1p000em03"]
     dt = sds["D_trunc_age045_T006_1p000em03"]
@@ -297,20 +479,54 @@ def main():
     ok(sds["H_spot_picard_T006_1p000em05"]["mean_dr_dx"] > 20.0 * sds["H_spot_isolated_T006_1p000em05"]["mean_dr_dx"],
        "Suite H susceptibility amplification failed")
 
+    # 16b. Complete Suite H (5 points) and Suite B vs C (13 matched points) recomputation
+    sh_tbl = summary["suite_h_comparison"]
+    ok(len(sh_tbl) == 5, "suite_h_comparison count != 5")
+    for row in sh_tbl:
+        dp = sds["H_spot_picard_" + row["tag_suffix"]]
+        di = sds["H_spot_isolated_" + row["tag_suffix"]]
+        pct = 100.0 * (dp["mean_xact"] - di["mean_xact"]) / di["mean_xact"]
+        rat = dp["mean_dr_dx"] / di["mean_dr_dx"]
+        ok(abs(pct - row["xact_pct_change"]) < 1e-6, "Suite H xact_pct_change mismatch " + row["tag_suffix"])
+        ok(abs(rat - row["dr_dx_ratio"]) < 1e-6, "Suite H dr_dx_ratio mismatch " + row["tag_suffix"])
+        if row["tag_suffix"] == "T006_1p000em02":
+            ok(abs(pct) < 1.0 and 0.95 < rat < 1.05, "Suite H crossover point not null")
+        else:
+            ok(pct < -25.0 and rat > 2.0, "Suite H slow point missing reduction/amplification: " + row["tag_suffix"])
+
+    sbc_tbl = summary["suite_bc_comparison"]
+    ok(len(sbc_tbl) == 13, "suite_bc_comparison count != 13")
+    for row in sbc_tbl:
+        db = sds[row["tag_isolated"]]
+        dc = sds[row["tag_picard"]]
+        pct = 100.0 * (dc["mean_xact"] - db["mean_xact"]) / db["mean_xact"]
+        rat = dc["mean_dr_dx"] / db["mean_dr_dx"]
+        ok(abs(pct - row["xact_pct_change"]) < 1e-6 and abs(rat - row["dr_dx_ratio"]) < 1e-6,
+           "Suite B vs C mismatch " + row["tag_picard"])
+        if row["lambda_inf"] < 2.0:
+            ok(pct > 10.0 and rat < 0.95, "Suite B vs C fast-rate reversal failed " + row["tag_picard"])
+        elif row["lambda_inf"] >= 6.0:
+            ok(pct < -12.0 and rat > 1.1, "Suite B vs C slow-rate effect failed " + row["tag_picard"])
+
     verdict = {
+        "archive_verified_replicas": arch_rep_total,
         "checks_passed": checks,
         "isolated_max_abs_err_f": round(max_ef, 6),
         "isolated_max_rel_err_xact": round(max_rx, 6),
         "js_ccl_r2_delta_sigma_th": round(r2_js, 6),
+        "kr24_eq14_printed_r2": round(r2_kr_printed, 6),
+        "kr24_eq70_72_mode_r2": round(r2_kr_exact, 6),
         "max_kmc_stress_err": float("%.6e" % max_err_kmc),
         "max_stress_err": float("%.6e" % max_err_all),
         "n_datasets": len(dss),
         "problem": "PC-1906",
+        "r2_avalanche_S_vs_kr24_mode": round(r2_s_km, 6),
         "r2_avalanche_vs_delta_sigma": round(r2_av_ds, 6),
         "r2_avalanche_vs_lambda_inf": round(r2_av_l, 6),
         "raw_metrics_sha256": raw_sha,
         "saddle_slope_isolated": round(sl_is, 4),
         "saddle_slope_picard": round(sl_ps, 4),
+        "slope_avalanche_S_vs_kr24_mode": round(sl_s_km, 4),
         "solve_fixed_cpp_sha256": cpp_sha,
         "status": "PASS",
         "total_new_replicas": tot_reps,

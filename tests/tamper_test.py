@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run 8 independent tamper tests against verify.py in isolated temp copies."""
+"""Run 12 independent tamper tests against verify.py in isolated temp copies."""
 
 import gzip
 import hashlib
@@ -16,6 +16,7 @@ def make_copy(src_repo, dst_repo):
     shutil.copy2(os.path.join(src_repo, "verify.py"), os.path.join(dst_repo, "verify.py"))
     for fn in ["solve_fixed.cpp.gz", "raw_metrics.json.gz", "results_summary.json"]:
         shutil.copy2(os.path.join(src_repo, "submission", fn), os.path.join(dst_repo, "submission", fn))
+    shutil.copytree(os.path.join(src_repo, "archive"), os.path.join(dst_repo, "archive"))
 
 
 def run_verify(repo_dir):
@@ -102,6 +103,41 @@ def main():
         txt = open(sp).read().replace('"max_kmc_stress_err":', '"_inj": NaN, "max_kmc_stress_err":', 1)
         open(sp, "w").write(txt)
     t_case("inject_nan_summary", m8)
+
+    # 9. Tamper one shard output in archive/results_1.json.gz
+    def m9(cp):
+        p = os.path.join(cp, "archive", "results_1.json.gz")
+        d = json.loads(gzip.open(p, "rb").read().decode("utf-8"))
+        d["replicas"][0]["events"][1] += 1
+        with open(p, "wb") as fout:
+            with gzip.GzipFile(filename="results_1.json", mode="wb", fileobj=fout, compresslevel=9, mtime=0) as gz:
+                gz.write(json.dumps(d).encode("utf-8"))
+    t_case("tamper_archive_results_gz", m9)
+
+    # 10. Tamper archive/solve.cpp line 58 bug marker
+    def m10(cp):
+        p = os.path.join(cp, "archive", "solve.cpp")
+        txt = open(p).read().replace("un()>=-expm1(-pow(gap,1.5)/T)", "un()>=exp(-pow(gap,1.5)/T)")
+        open(p, "w").write(txt)
+    t_case("tamper_archive_solve_cpp", m10)
+
+    # 11. Perturb KR24 Eq.(70,72)+Eq.(24) R2 in summary only
+    def m11(cp):
+        sp = os.path.join(cp, "submission", "results_summary.json")
+        s = json.load(open(sp))
+        s["scaling_analysis"]["kr24_comparison"]["kr24_eq70_72_exact_mode_eq24_2param"]["r2"] -= 0.001
+        open(sp, "w").write(json.dumps(s, indent=2, sort_keys=True) + "\n")
+    t_case("perturb_kr24_eq70_72_r2", m11)
+
+    # 12. Perturb Suite H crossover (0.006, 1e-2) dr_dx_ratio in summary
+    def m12(cp):
+        sp = os.path.join(cp, "submission", "results_summary.json")
+        s = json.load(open(sp))
+        for row in s["suite_h_comparison"]:
+            if row["tag_suffix"] == "T006_1p000em02":
+                row["dr_dx_ratio"] = 2.5
+        open(sp, "w").write(json.dumps(s, indent=2, sort_keys=True) + "\n")
+    t_case("perturb_suite_h_crossover_ratio", m12)
 
     passed = sum(1 for _, ok, _, _ in results if ok)
     for name, ok, rc, msg in results:

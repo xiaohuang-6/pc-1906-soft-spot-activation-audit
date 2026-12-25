@@ -1,0 +1,116 @@
+{
+  "problem": "PC-1906",
+  "provenance": "Author's own exploratory 2D elastoplastic batch run (fam06 yielding() branch, pc == 1906, 4 shards x 128 replicas = 512 replicas, L = 48, t_max_recorded = 53729, compiled with g++ -O3 -march=znver3 -std=c++17 -fopenmp, run 2026-12-18 to 2026-12-19 prior to the audit). Not derived from an external third-party repository; redistributed here for independent audit and parity verification (code Apache-2.0, data CC BY 4.0).",
+  "shards": [
+    {
+      "L": 48,
+      "T": 0,
+      "ages": [
+        0,
+        0.15,
+        0.3,
+        0.45
+      ],
+      "compressed_bytes": 121505,
+      "compressed_sha256": "093e27b98dc808cbc332664673e33fe10be266f940e214370d6e57dafb9dffbb",
+      "n_reps": 128,
+      "original_filename": "results_0.json",
+      "path": "archive/results_0.json.gz",
+      "rates": [
+        1e-05,
+        3.16227766e-05,
+        0.0001,
+        0.000316227766,
+        0.001,
+        0.00316227766
+      ],
+      "shard": 0,
+      "uncompressed_bytes": 456628,
+      "uncompressed_sha256": "8ce41e34836e965fd50ff23df28b3922580104ae2debf17efee029065722208e"
+    },
+    {
+      "L": 48,
+      "T": 0.006,
+      "ages": [
+        0,
+        0.15,
+        0.3,
+        0.45
+      ],
+      "compressed_bytes": 24016,
+      "compressed_sha256": "649fa8be25e2acc5d30c93153bf2109e3984510857f46f411f7fbb0621f64407",
+      "n_reps": 128,
+      "original_filename": "results_1.json",
+      "path": "archive/results_1.json.gz",
+      "rates": [
+        1e-05,
+        3.16227766e-05,
+        0.0001,
+        0.000316227766,
+        0.001,
+        0.00316227766
+      ],
+      "shard": 1,
+      "uncompressed_bytes": 619314,
+      "uncompressed_sha256": "c6b7f47e0acba96663271f8462548a3957a632d58492af0dc178531246cc175a"
+    },
+    {
+      "L": 48,
+      "T": 0.012,
+      "ages": [
+        0,
+        0.15,
+        0.3,
+        0.45
+      ],
+      "compressed_bytes": 24376,
+      "compressed_sha256": "a6f4359691a7870f587903640300182512f08053dce9b48f36f11b22f221379a",
+      "n_reps": 128,
+      "original_filename": "results_2.json",
+      "path": "archive/results_2.json.gz",
+      "rates": [
+        1e-05,
+        3.16227766e-05,
+        0.0001,
+        0.000316227766,
+        0.001,
+        0.00316227766
+      ],
+      "shard": 2,
+      "uncompressed_bytes": 619536,
+      "uncompressed_sha256": "98dfc8ebae5e8e76a30814074c427abe9e4e67d12e776ac89829def3d2a75ef2"
+    },
+    {
+      "L": 48,
+      "T": 0.018,
+      "ages": [
+        0,
+        0.15,
+        0.3,
+        0.45
+      ],
+      "compressed_bytes": 26793,
+      "compressed_sha256": "05fb3d19299b53637a700f078cbf8cab7e910a915580b0716c23ac484ca4c756",
+      "n_reps": 128,
+      "original_filename": "results_3.json",
+      "path": "archive/results_3.json.gz",
+      "rates": [
+        1e-05,
+        3.16227766e-05,
+        0.0001,
+        0.000316227766,
+        0.001,
+        0.00316227766
+      ],
+      "shard": 3,
+      "uncompressed_bytes": 619942,
+      "uncompressed_sha256": "b28ac5b32c0922721219c5d9b81fd4148acaf016a0ab338147966ebe98263020"
+    }
+  ],
+  "source_file": {
+    "bytes": 7449,
+    "path": "archive/solve.cpp",
+    "sha256": "af94f81234a916395d8bdd66b11a7e0496d6cf30611d9e6bee5b8c1976658e7a"
+  },
+  "total_replicas": 512
+}
