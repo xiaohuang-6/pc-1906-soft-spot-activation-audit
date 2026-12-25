@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run 12 independent tamper tests against verify.py in isolated temp copies."""
+"""Run 15 independent tamper tests against verify.py in isolated temp copies."""
 
 import gzip
 import hashlib
@@ -14,7 +14,7 @@ import tempfile
 def make_copy(src_repo, dst_repo):
     os.makedirs(os.path.join(dst_repo, "submission"), exist_ok=True)
     shutil.copy2(os.path.join(src_repo, "verify.py"), os.path.join(dst_repo, "verify.py"))
-    for fn in ["solve_fixed.cpp.gz", "raw_metrics.json.gz", "results_summary.json"]:
+    for fn in ["solve_fixed.cpp.gz", "raw_metrics.json.gz", "revision2_metrics.json.gz", "results_summary.json"]:
         shutil.copy2(os.path.join(src_repo, "submission", fn), os.path.join(dst_repo, "submission", fn))
     shutil.copytree(os.path.join(src_repo, "archive"), os.path.join(dst_repo, "archive"))
 
@@ -138,6 +138,37 @@ def main():
                 row["dr_dx_ratio"] = 2.5
         open(sp, "w").write(json.dumps(s, indent=2, sort_keys=True) + "\n")
     t_case("perturb_suite_h_crossover_ratio", m12)
+
+    # 13. Corrupt band_ipr_pk in revision2_metrics.json.gz (rehashed so max(row,col) check catches it)
+    def m13(cp):
+        r2_gz = os.path.join(cp, "submission", "revision2_metrics.json.gz")
+        sp = os.path.join(cp, "submission", "results_summary.json")
+        r2 = json.loads(gzip.open(r2_gz, "rb").read().decode("utf-8"))
+        s = json.load(open(sp))
+        r2["band_ipr_reruns"]["D_picard_age045_T006_1p000em03"]["replicas"][3]["band_ipr_pk"] = 1.0
+        rb = (json.dumps(r2, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+        with open(r2_gz, "wb") as fout:
+            with gzip.GzipFile(filename="revision2_metrics.json", mode="wb", fileobj=fout, compresslevel=9, mtime=0) as gz:
+                gz.write(rb)
+        s["revision2_metrics_uncompressed_sha256"] = hashlib.sha256(rb).hexdigest()
+        open(sp, "w").write(json.dumps(s, indent=2, sort_keys=True) + "\n")
+    t_case("corrupt_rev2_band_ipr_pk", m13)
+
+    # 14. Perturb quoted Suite D band_ipr_pk in results_summary.json
+    def m14(cp):
+        sp = os.path.join(cp, "submission", "results_summary.json")
+        s = json.load(open(sp))
+        s["revision2"]["band_ipr_updates"]["suite_d_age045_T006_1e3"]["picard"]["mean_band_ipr_pk"] = 15.29
+        open(sp, "w").write(json.dumps(s, indent=2, sort_keys=True) + "\n")
+    t_case("perturb_rev2_suite_d_band_ipr", m14)
+
+    # 15. Perturb N0 34-pt KR24 Eq.(13)+Eq.(24) R2 in results_summary.json
+    def m15(cp):
+        sp = os.path.join(cp, "submission", "results_summary.json")
+        s = json.load(open(sp))
+        s["revision2"]["suite_c_34pt_noise_comparison"]["fits_s00_same_34pts"]["kr24_eq13_exact_mean_eq24_2param"]["r2"] -= 0.005
+        open(sp, "w").write(json.dumps(s, indent=2, sort_keys=True) + "\n")
+    t_case("perturb_rev2_n0_kr24_eq13_r2", m15)
 
     passed = sum(1 for _, ok, _, _ in results if ok)
     for name, ok, rc, msg in results:

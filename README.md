@@ -2,6 +2,11 @@
 
 Audit and repair of the archived 512-replica `PC-1906` (`fam06`) 2D sheared elastoplastic lattice study (original `solve.cpp` and all four raw shard outputs now included in [`archive/`](archive/)), exact periodic Eshelby upgrade, exact event-driven inhomogeneous-Poisson continuous-time kinetic Monte Carlo (KMC) solver, and quantitative comparison against the prior analytical activation-gap, avalanche, and flow-stress laws of Korchinski & Rottler ([arXiv:2404.08220](https://arxiv.org/abs/2404.08220), *Soft Matter* **20**, 7891–7913 (2024)) in a lattice model where the `3/2` barrier exponent is a model input.
 
+> **Revision 2 notice (addressing `#7452` review, `issuecomment-8077398310`):**
+> 1. **Initial Gaussian site-stress noise (`s_noise = 0.2`) & Picard null space:** Every Revision 0/1 run (and archived `archive/solve.cpp`) starts from Gaussian site-stress noise `s_i(0) = 0.2 * N(0, 1) - mean` (`std = 0.2`). Because the periodic Picard propagator satisfies `G_hat(0, ky) = G_hat(kx, 0) = 0` identically (`max_y |sum_x G| = 2.75e-15`, `max_x |sum_y G| = 3.47e-15` at `L = 48`), the row-averaged and column-averaged deviations of this initial noise (`std = 0.2 / sqrt(48) = 0.0289` each; combined frozen field `std = 0.0404`) are **strictly conserved invariants** of the dynamics. Consequently, `sigma_ss`, `sigma_c(0)`, `f_mech_tot`, `mean_S`, and unaged `band_ipr_ss` depend on preparation: at `(T = 0.006, rate = 1e-3)` out to **strain 15** (4 seeds), `s_noise = 0.2` stays at `sigma_ss = 0.57500`, `f_mech_tot = 0.4357`, `mean_S = 1.775`, `band_ipr_ss = 4.44`, vs **`0.60595`, `0.3068`, `1.436`, `1.07`** with `s_noise = 0.0` (and **`0.60657`, `0.3152`, `1.453`, `1.08`** when ONLY row/column means of the `s_noise = 0.2` noise are removed, proving causality).
+> 2. **Zero-noise (`s_noise = 0.0`) & row/column-mean-removed controls (Section 5):** Repeated the `T = 0` AQS reference (`sigma_c(0): 0.61523 -> 0.64592`, `+0.03069`; `strip_rc = 0.64296`), strain-15 persistence, **all 5 Suite H points**, **34 representative Suite C softening points** (all 7 `T`, rates `1e-7..1e-2`), and aged Suite D. `x_act` reductions and `|dr/dx|` ratios across Suite H change little (`(0.006, 1e-2)` stays null: `+0.48%, 0.980x`), and `sigma_c(0) - sigma_ss` changes little on average (`mean = +0.00254`, `RMSE = 0.00578`, `max |diff| = 0.01323` at `(0.050, 1e-2)`). What **does** change: `f_mech_tot` drops to `0.310x–0.696x` at slower/warmer points (`-30%` to `-69%`), the avalanche slope `ln(S)` vs `ln(x_a Eq. 70/72)` flattens from `-0.5606` to **`-0.4351`**, and on the matched 34-point set the softening-fit ranking shifts in favor of **KR24 Eq. (13) exact mean + Eq. (24) (`R^2 = 0.999598`, `RMSE = 0.001663`, 2 params)** and **JS/CCL fine grid (`R^2 = 0.999744`, `RMSE = 0.001325`, 3 params)** over Eq. (70)/(72) mode (`0.998084`) and printed Eq. (14) (`0.997029`).
+> 3. **Isotropic shear-band measure `band_ipr = max(row_ipr, col_ipr)`:** Added `col_ipr_*` and `band_ipr_* = max(row_ipr_*, col_ipr_*)` to `submission/solve_fixed.cpp.gz` (plus `--s-noise` and `--strip-rc-means`) and re-ran **104 exact same-seed datasets** (Suites A, D, E, F, G; bit-exact match `0.000e+00` on `stress_ss`, `row_ipr_*`, `f_mech_tot_ss`). For `D_picard_age045_T006_1p000em03`, 5/8 replicas are column bands (`col_ipr_pk = 20.58–44.62`), raising `15.29` to **`band_ipr_pk = 38.52`** (`band_ipr_ss = 39.87`); for `D_picard_cont_age045_T006_1p000em03`, 3/8 are column bands, raising `18.64` to **`29.36`** (`band_ipr_ss = 26.65`). Updated Suite A (`5.26 -> 19.66`), Suite E aging, Suite F finite-size (`L = 24..96`: `21.50..54.45`, **`54.45` at `L = 96`**), and Suite G (`27.10 -> 41.27`). `trunc` (`1.00`) and `trunc_matched` (`1.01`) remain completely unbanded in both orientations.
+>
 > **Revision 1 notice (addressing `#7452` review, `issuecomment-8073178079`):**
 > 1. **Prior-literature credit & direct comparison (`arXiv:2404.08220`):** Credits Korchinski & Rottler (2024) for deriving, for a general barrier exponent `alpha`, **Eq. (13)** (single-site activation-gap distribution `P(x_a | x_0)`), **Eq. (14)** (Lambert-`W` mean/mode activation-gap scale `<x_a>`, whose stationarity condition at `alpha = 3/2, omega_0 = 1` is the saddle law), **Eq. (17)** (temperature-truncated avalanche-size scaling `<s> ~ x_a^{-theta}`; see sign-typo note below), and **Eq. (24)** (intermittent flow-stress reduction `Sigma(T, gamma_dot) = Sigma_c - K x_a`). Directly compares our 68 selected softening points against Eqs. (14) and (24): **printed Eq. (14) + Eq. (24) achieves `R^2 = 0.997991` (`RMSE = 0.004425`, 2 fitted parameters)** and the **exact Eq. (70)/(72) stationarity solution + Eq. (24) achieves `R^2 = 0.998285` (`RMSE = 0.004089`, 2 fitted parameters)**, both outperforming the originally submitted 3-parameter JS/CCL grid fit (`R^2 = 0.995423`, `RMSE = 0.006679`). Likewise, `ln(S)` vs `ln(x_a)` gives `R^2 = 0.960256`, slope `-0.5550` (Eq. 70/72 exact mode) and `R^2 = 0.963121`, slope `-0.5565` (printed Eq. 14), close to Korchinski & Rottler's `-theta = -0.57`. Limits our claim strictly to what this work adds.
 > 2. **Complete Suite H & matched Suite B/C reporting:** Replaces the previous blanket "27–32% / 57x" statements with the exact values at **all five Suite H points** and **all 13 matched Suite B vs. Suite C `(T, gamma_dot)` points**. Both effects are **absent** at `(T, gamma_dot) = (0.006, 1e-2)` (`Lambda_inf = 2.98`: `Delta x_act = +0.30%`, `|dr/dx|` ratio `= 0.971x`), hold only in the thermally dominated slow-driving regime (`Lambda_inf >= 6.2`), and **reverse sign** in the fast mechanically dominated regime (`Lambda_inf < 2.0`: `Delta x_act = +10.7% to +44.8%`, `|dr/dx|` ratio `= 0.901x–0.940x`).
@@ -52,7 +57,9 @@ Q(x, T) = int_x^inf exp(-u^{3/2}/T) du = (2/3) T^{2/3} Gamma(2/3, x^{3/2}/T)
 
 implemented via scaled `exp(z) Gamma(2/3, z)` (series for `z < 1.5`, Legendre continued fraction for `z >= 1.5`, 8-point Gauss–Legendre for `Delta z < 0.05`, verified to `~1e-15` relative error against smooth `u = x^2` Simpson quadrature; `z = 1.5` boundary jump `2.33e-7` from `selftest`), solved via progressive-bracket safeguarded Newton–Raphson with exact competing-process site selection at `tau*`, instantaneous athermal avalanches (`random` and `extremal`), and exact uniform unloading `G_sr(r) = G(r) - 1/N` so `sum(G_sr) = -1` and `mean(s) == gamma - eps`.
 
-Across **258 datasets (1,488 new replicas, `L in {24, 32, 48, 64, 96}`)**, maximum mean-stress conservation error is **`1.069e-13`** across all KMC datasets (`4.017e-12` including the 60,000-sweep `buggy` trunc control).
+Across **258 Revision 0/1 datasets (1,488 replicas, `L in {24, 32, 48, 64, 96}`)**, maximum mean-stress conservation error is **`1.069e-13`** across all KMC datasets (`4.017e-12` including the 60,000-sweep `buggy` trunc control). Across **163 Revision 2 datasets (1,006 replicas, `submission/revision2_metrics.json.gz`)**, maximum KMC mean-stress error is **`1.986e-13`**.
+
+> **Initial preparation disclosure (every Revision 0/1 run and `archive/solve.cpp`):** All baseline runs initialize site stresses as `s_i(0) = 0.2 * N(0, 1) - mean` (`s_noise = 0.2`, Gaussian standard deviation `0.2` with global mean subtracted) and yield thresholds `y_i(0) = 0.7 + 0.6 * U(0, 1) + age`. Because the periodic Picard kernel has an exact null space at `kx = 0` and `ky = 0` (`G_hat(0, ky) = G_hat(kx, 0) = 0`), it **cannot relax row-averaged or column-averaged stress deviations** (`R_y - mean(s)` and `C_x - mean(s)`). Revision 2 updates `submission/solve_fixed.cpp.gz` (`7750866b...`, preserving Revision 0/1 SHA-256 `6f80821e...` in metadata) with `--s-noise`, `--strip-rc-means`, and `band_ipr = max(row_ipr, col_ipr)`, and leaves `submission/raw_metrics.json.gz` (`bdc2f07f...`) unchanged byte-for-byte. See **Section 5** below for full preparation-dependence controls.
 
 ## Key Physics Results
 
@@ -164,25 +171,81 @@ Summary of conditions: kick-induced `x_act` reduction (`-13%` to `-34%`) and `|d
 
 ### 3. Eshelby Kernel Truncation Eliminates Shear Banding & Suppresses Avalanches (Suite D, `L = 48`)
 
-| Kernel (`age = 0.45, T = 0.006, rate = 1e-3`) | `G(0,0)` | `L1` off | `G_hat(1,0)-G_hat(1,1)` | `sigma_ss` | `sigma_pk` | `f_mech_tot` | `mean_S` | `x_act` | `row_ipr_pk` | `row_ipr_ss` |
+*(Revision 2 fix: `row_ipr` detects only horizontal row bands, reading `1.00` on vertical column bands. All values below report the isotropic per-replica measure **`band_ipr = max(row_ipr, col_ipr)`** from exact same-seed reruns with `submission/solve_fixed.cpp.gz` — bit-exact `0.000e+00` match on `stress_ss`, `row_ipr_*`, and `f_mech_tot_ss` — alongside the old `row_ipr` in parentheses for Picard kernels.)*
+
+| Kernel (`age = 0.45, T = 0.006, rate = 1e-3`) | `G(0,0)` | `L1` off | `G_hat(1,0)-G_hat(1,1)` | `sigma_ss` | `sigma_pk` | `f_mech_tot` | `mean_S` | `x_act` | `band_ipr_pk` (`row`) | `band_ipr_ss` (`row`) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `picard` | `-1.000000` | `7.1860` | `+1.572190` | `0.6027` | `0.8281` | `0.7291` | `3.72` | `0.0345` | **`15.29`** | **`15.96`** |
-| `picard_cont` | `-1.000000` | `8.0329` | `+1.754051` | `0.5972` | `0.8143` | `0.6609` | `3.04` | `0.0354` | **`18.64`** | **`15.74`** |
-| `trunc` | `-1.164758` | `1.7170` | `-0.001665` | `0.5184` | `0.9330` | `0.0167` | `1.02` | `0.0642` | `1.00` | `1.00` |
-| `trunc_matched` | `-1.000000` | `2.0106` | `-0.002969` | `0.5895` | `0.9413` | `0.1243` | `1.14` | `0.0627` | `1.01` | `1.00` |
-| `isolated` | `-1.000000` | `0.0000` | `0.000000` | `0.5775` | `0.9595` | `0.0000` | `1.00` | `0.0709` | `1.00` | `1.00` |
+| `picard` (`5/8` col bands) | `-1.000000` | `7.1860` | `+1.572190` | `0.6027` | `0.8281` | `0.7291` | `3.72` | `0.0345` | **`38.52`** (`15.29`) | **`39.87`** (`15.96`) |
+| `picard_cont` (`3/8` col bands) | `-1.000000` | `8.0329` | `+1.754051` | `0.5972` | `0.8143` | `0.6609` | `3.04` | `0.0354` | **`29.36`** (`18.64`) | **`26.65`** (`15.74`) |
+| `trunc` | `-1.164758` | `1.7170` | `-0.001665` | `0.5184` | `0.9330` | `0.0167` | `1.02` | `0.0642` | `1.00` (`1.00`) | `1.00` (`1.00`) |
+| `trunc_matched` | `-1.000000` | `2.0106` | `-0.002969` | `0.5895` | `0.9413` | `0.1243` | `1.14` | `0.0627` | `1.01` (`1.01`) | `1.00` (`1.00`) |
+| `isolated` | `-1.000000` | `0.0000` | `0.000000` | `0.5775` | `0.9595` | `0.0000` | `1.00` | `0.0709` | `1.00` (`1.00`) | `1.00` (`1.00`) |
 
-Both `trunc` and `trunc_matched` completely abolish shear banding (`row_ipr = 1.00–1.01` vs `15.29–18.64`), suppress `f_mech_tot` by **44x** (`trunc`) and **5.9x** (`trunc_matched`), inflate peak stress by `+0.105` to `+0.113`, and nearly double `x_act` (`0.063–0.064` vs `0.0345`).
+In `D_picard_age045_T006_1p000em03`, 5 of 8 replicas formed vertical column bands (`row_ipr_pk = 1.00`, `col_ipr_pk = 20.58–44.62`), and in `D_picard_cont_age045_T006_1p000em03`, 3 of 8 replicas formed column bands (`row_ipr_pk = 1.00`, `col_ipr_pk = 19.35–45.10`). Across all four aged `picard` / `picard_cont` Suite D state points (`T = 0, 1e-3`; `T = 0.006, rate = 1e-2, 1e-3, 1e-5`), `band_ipr_pk = 28.63–42.29` and `band_ipr_ss = 24.53–44.89` (old `row_ipr_pk = 12.48–25.73`). In the Suite A aged sweep control (`age = 0.45, T = 0.006, rate = 1e-3`), `picard` rises from `row_ipr_ss = 5.26` to **`band_ipr_ss = 19.66`** (`col_ipr_ss = 15.40`) while `trunc` stays at `1.00`. Both `trunc` and `trunc_matched` completely abolish shear banding in **both** orientations (`band_ipr = 1.00–1.01` vs **`29.36–38.52`** peak / **`26.65–39.87`** steady state), suppress `f_mech_tot` by **44x** (`trunc`) and **5.9x** (`trunc_matched`), inflate peak stress by `+0.105` to `+0.113`, and nearly double `x_act` (`0.063–0.064` vs `0.0345`).
 
-### 4. Aging, Finite-Size Scaling & Controls (Suites E, F, G)
+### 4. Aging, Finite-Size Scaling & Controls (Suites E, F, G) — Updated `band_ipr`
 
-- **Aging (Suite E):** Increasing `age = 0.00 -> 0.45` raises `sigma_peak` and drives shear-band localization (`row_ipr_pk`: `~1.3 -> 20.4` at `T=0`, `1.2–2.3 -> 15–29` at `T=0.006, 1e-3`). Aged peak softening (`pk0 = 0.87172`, `age = 0.45`) fits JS/CCL (`R^2 = 0.96267`, `RMSE = 0.01374`) closely alongside `free_beta = 1.1` (`R^2 = 0.96931`) — weaker separation than steady-state `sigma_ss` because shear-band nucleation is governed by extreme-value weakest-link statistics and stress-overshoot dynamics.
-- **Finite-size scaling (Suite F, `L = 24, 32, 48, 64, 96`):** At `T = 0`, `mean_S` grows with `L` (`8.65 -> 18.72`, `S_max: 83 -> 439`) and `sigma_ss` converges slowly upward (`0.6006 -> 0.6235`). At `T = 0.006, rate = 1e-3`, `x_act` is nearly size-independent (`0.0479 -> 0.0499`) and `f_mech_tot` stabilizes (`0.454 -> 0.344`), while at `age = 0.45` strong shear banding persists across all `L` (`row_ipr_pk = 6.89–29.52`, `26.98` at `L = 96`).
-- **Controls (Suite G):** `mech_order = extremal` reproduces `random` closely (`T=0.006, 1e-3`: `sigma_ss = 0.5748` vs `0.5751`, `x_act = 0.0486` vs `0.0487`, `f_mech_tot = 0.4053` vs `0.4022`, `mean_S = 1.70` vs `1.67`). Setting `drop_frac = 1.0` shifts `sigma_c(0)` downward from `0.6152` to `0.5176` while preserving `x_act = 0.0492` vs `0.0487` and `f_mech_tot = 0.4351` vs `0.4022`.
+- **Aging (Suite E, `L = 48`):** Increasing `age = 0.00 -> 0.15 -> 0.30 -> 0.45` raises `sigma_peak` and drives strong shear-band localization under `band_ipr = max(row_ipr, col_ipr)`:
+  - `T = 0, rate = 1e-3`: `band_ipr_pk` **`1.55 -> 10.77 -> 24.44 -> 36.73`** (`band_ipr_ss`: `3.07 -> 8.67 -> 20.47 -> 32.72`; old `row_ipr_pk`: `1.36 -> 8.93 -> 15.49 -> 20.44`).
+  - `T = 0.006, rate = 1e-3`: `band_ipr_pk` **`1.61 -> 8.88 -> 21.70 -> 43.53`** (`band_ipr_ss`: `2.84 -> 5.54 -> 19.44 -> 42.36`; old `row_ipr_pk`: `1.42 -> 7.69 -> 16.67 -> 29.22`).
+  - Across all `T in {0.006, 0.018}, rate in {1e-5..1e-1}`: `age = 0.00`: `1.24–1.92` (`row`: `1.20–1.90`); `age = 0.15`: `2.91–11.30` (`row`: `2.45–11.30`); `age = 0.30`: `14.41–31.10` (`row`: `4.07–24.76`); `age = 0.45`: **`27.97–43.53`** (`row`: `5.09–29.22`).
+  - Aged peak softening (`pk0 = 0.87172`, `age = 0.45`) fits JS/CCL (`R^2 = 0.96267`, `RMSE = 0.01374`) closely alongside `free_beta = 1.1` (`R^2 = 0.96931`) — weaker separation than steady-state `sigma_ss` because shear-band nucleation is governed by extreme-value weakest-link statistics and stress-overshoot dynamics.
+- **Finite-size scaling (Suite F, `L = 24, 32, 48, 64, 96`):** At `T = 0`, `mean_S` grows with `L` (`8.65 -> 18.72`, `S_max: 83 -> 439`) and `sigma_ss` converges slowly upward (`0.6006 -> 0.6235`). At `T = 0.006, rate = 1e-3`, `x_act` is nearly size-independent (`0.0479 -> 0.0499`) and `f_mech_tot` stabilizes (`0.454 -> 0.344`). At `age = 0.45, T = 0.006, rate = 1e-3`, isotropic `band_ipr_pk` increases monotonically across every `L` (old `row_ipr_pk` in parentheses): `L = 24`: **`21.50`** (`11.51`, `6/12` col bands); `L = 32`: **`26.80`** (`6.89`, `9/12` col bands); `L = 48`: **`39.85`** (`22.33`, `4/8` col bands); `L = 64`: **`49.69`** (`29.52`, `3/6` col bands); `L = 96`: **`54.45`** (`26.98`, `2/4` col bands; `band_ipr_ss = 34.28`).
+- **Controls (Suite G):** `mech_order = extremal` reproduces `random` closely (`T=0.006, 1e-3`: `sigma_ss = 0.5748` vs `0.5751`, `x_act = 0.0486` vs `0.0487`, `f_mech_tot = 0.4053` vs `0.4022`, `mean_S = 1.70` vs `1.67`); at `age = 0.45`, `G_ext_age045_T006_1p000em03` updates from `row_ipr_pk = 27.10` (`ss = 24.53`) to **`band_ipr_pk = 41.27`** (`ss = 39.16`). Setting `drop_frac = 1.0` shifts `sigma_c(0)` downward from `0.6152` to `0.5176` while preserving `x_act = 0.0492` vs `0.0487` and `f_mech_tot = 0.4351` vs `0.4022`.
+
+### 5. Initial Stress Noise (`s_noise = 0.2`), Picard Null Space & Preparation Controls (Revision 2)
+
+Every Revision 0/1 run (and `archive/solve.cpp`) starts from Gaussian site-stress noise `s_i(0) = 0.2 * N(0, 1) - mean` (`std = 0.2`). In Fourier space, the periodic Picard propagator has `G_hat(0, ky) = G_hat(kx, 0) = 0` identically (`verify.py` confirms `max_y |sum_x G| = 2.75e-15`, `max_x |sum_y G| = 3.47e-15` at `L = 48` for `picard`, `3.28e-15` / `3.25e-15` for `picard_cont`). Under `G_sr = G - 1/N`, every plastic drop shifts all row means and all column means by the same `-Delta eps`, so the row-mean and column-mean deviations `R_y - mean(s)` and `C_x - mean(s)` (`std = 0.2 / sqrt(L) = 0.0289` each at `L = 48`; combined frozen field `std = 0.0404`) are **exact conserved invariants** that shear can never relax. These frozen pre-stressed rows/columns concentrate yielding into slightly favored bands (raising even unaged `band_ipr_ss` to `4.44` vs `1.07` without noise), lowering `sigma_ss` and `sigma_c(0)` by `~0.031` and elevating `f_mech_tot` and `mean_S`.
+
+#### 5a. Strain-15 persistence & causal isolation (`T = 0.006, rate = 1e-3, L = 48`, 4 seeds)
+
+| Preparation | `s[2, 6]` | `s[6, 10]` | `s[10, 15]` | `f_mech_tot [10, 15]` | `mean_S [10, 15]` | `x_act [10, 15]` | `band_ipr_ss` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `s_noise = 0.2` (baseline) | `0.57468` | `0.57439` | **`0.57500`** | **`0.4357`** | `1.775` | `0.04818` | `4.44` |
+| `s_noise = 0.2, strip_rc_means = 1` | `0.60279` | `0.60638` | **`0.60657`** | **`0.3152`** | `1.453` | `0.05009` | `1.08` |
+| `s_noise = 0.0` (zero noise) | `0.60627` | `0.60619` | **`0.60595`** | **`0.3068`** | `1.436` | `0.05017` | `1.07` |
+
+The `0.031` stress offset persists unchanged to strain 15, and subtracting **only** the initial row and column means (`strip_rc_means = 1`) collapses the run directly onto `s_noise = 0.0` across `stress_ss`, `f_mech_tot`, `mean_S`, `x_act`, and `band_ipr_ss` (and identically at `(0.006, 1e-2)`, `(0.006, 1e-5)`, and `(0.018, 1e-3)` in `results_summary.json`).
+
+#### 5b. `T = 0` AQS reference (`L = 48`, 8 seeds) & aged Suite D sanity check
+
+- **`T = 0` AQS:** `sigma_c(0)` rises from `0.61523` to **`0.64592`** (`+0.03069`) at `rate = 1e-3` (`mean_S: 12.70 -> 11.08`), from `0.61530` to `0.64557` at `1e-1`, and from `0.60940` to `0.64629` at `1e-5`; `strip_rc_means = 1` at `1e-3` gives `0.64296` (`mean_S = 11.14`).
+- **Aged Suite D (`age = 0.45, T = 0.006, rate = 1e-3`, 8 seeds):** Removing initial noise preserves the sharp `picard` vs `trunc` shear-banding contrast (`picard`: `band_ipr_pk = 16.90`, `band_ipr_ss = 11.99`, `sigma_pk = 1.0440`, `sigma_ss = 0.6286`, `f_mech_tot = 0.5786`; `trunc`: `band_ipr_pk = 1.00`, `band_ipr_ss = 1.00`, `sigma_pk = 1.0675`, `sigma_ss = 0.5187`, `f_mech_tot = 0.0161`), though peak stress jumps by `+0.135` to `+0.216` because initial stress noise weakens initial gaps `y_i - |s_i(0)|`, and aged Picard banding is stronger with noise (`38.52` vs `16.90`).
+
+#### 5c. All 5 Suite H points (`s_noise = 0.2` vs `s_noise = 0.0`, paired seeds)
+
+| `(T, rate)` | `Delta x_act` (`0.2` / `0.0`) | `|dr/dx|` ratio (`0.2` / `0.0`) | `sigma_ss` (`0.2` / `0.0`) | `f_mech_tot` (`0.2` / `0.0`) | `mean_S` (`0.2` / `0.0`) |
+|---|---:|---:|---:|---:|---:|
+| `(0.003, 1e-3)` | `-28.98%` / **`-27.62%`** | `2.042x` / **`1.996x`** | `0.5966` / `0.6254` | `0.5551` / `0.5061` | `2.225` / `2.006` |
+| `(0.006, 1e-2)` | `+0.30%` / **`+0.48%`** | `0.971x` / **`0.980x`** | `0.5978` / `0.6270` | `0.6958` / `0.6329` | `3.042` / `2.558` |
+| `(0.006, 1e-3)` | `-31.08%` / **`-29.33%`** | `2.682x` / **`2.596x`** | `0.5761` / `0.6076` | `0.3930` / `0.3201` | `1.640` / `1.464` |
+| `(0.006, 1e-5)` | `-32.32%` / **`-29.49%`** | `56.916x` / **`50.756x`** | `0.5488` / `0.5734` | `0.1100` / `0.0729` | `1.124` / `1.079` |
+| `(0.018, 1e-3)` | `-26.18%` / **`-21.99%`** | `3.569x` / **`3.147x`** | `0.5182` / `0.5478` | `0.0829` / `0.0354` | `1.091` / `1.036` |
+
+All qualitative Suite H conclusions survive intact: the slow-regime `x_act` reduction (`-22.0%` to `-29.5%`) and `|dr/dx|` amplification (`2.00x` to `50.76x`) change modestly, and `(0.006, 1e-2)` remains null (`+0.48%, 0.980x`). With `strip_rc_means = 1`, `(0.006, 1e-3)` gives `-28.45%, 2.545x, f_mech = 0.3049` and `(0.006, 1e-5)` gives `-29.94%, 51.052x, f_mech = 0.0756`.
+
+#### 5d. Representative Suite C softening points (`n = 34`, all 7 `T`, rates `1e-7..1e-2`) — what changes and what holds
+
+Across the exact same **34 matched `(T, rate)` points** (`sigma_c(0) = 0.61523` for `s_noise = 0.2`, `0.64592` for `s_noise = 0.0`):
+
+- **Nearly unchanged:** `sigma_c(0) - sigma_ss` shifts by `mean = +0.00254`, `RMSE = 0.00578` (`max |diff| = 0.01323` at `(0.050, 1e-2)`). Stationarity (saddle) slope remains well below `1.0` (`0.6375` with noise vs **`0.7029`**, `R^2 = 0.8567` without noise).
+- **Changed materially:**
+  - `f_mech_tot` drops to **`0.310x–0.948x`** across the 25 points with `f_mech_tot(0.2) > 0.01` — falling by **`30%–69%` at the slower/warmer points** (e.g., `(0.006, 1e-5)`: `0.1239 -> 0.0743`, `0.600x`; `(0.006, 1e-7)`: `0.0465 -> 0.0171`, `0.367x`; `(0.012, 1e-4)`: `0.0638 -> 0.0239`, `0.375x`; `(0.018, 1e-3)`: `0.0558 -> 0.0362`, `0.648x`; `(0.018, 1e-4)`: `0.0103 -> 0.0032`, `0.310x`).
+  - **Avalanche scaling slope** `ln(S)` vs `ln(x_a Eq. 70/72)` keeps high correlation (`R^2 = 0.9572 -> 0.9615`), but flattens from **`-0.5606`** (`s_noise = 0.2`, `n = 19`) to **`-0.4351`** (`s_noise = 0.0`, `n = 18`; printed Eq. 14: `-0.5611 -> -0.4368`).
+  - **Softening-fit ranking shifts on the matched 34 points:** removing frozen row/column bands eliminates avalanche-induced scatter, lifting **KR24 Eq. (13) exact mean + Eq. (24)** and **JS/CCL fine grid** sharply above the Lambert-`W` approximations:
+
+| Model (`n = 34` matched Suite C points) | Params | `s_noise = 0.2`: `R^2` / `RMSE` | `s_noise = 0.0`: `R^2` / `RMSE` | `s_noise = 0.0` `K` / extra |
+|---|---:|---:|---:|---|
+| JS/CCL fine grid `[T ln(c T^{2/3}/rate)]^{2/3}` | 3 | `0.998561` / `0.003044` (`c = 0.6112`) | **`0.999744` / `0.001325`** | `K = 0.5683`, `c = 0.9812` |
+| **KR24 Eq. (13) exact mean + Eq. (24)** | 2 | `0.997630` / `0.003907` | **`0.999598` / `0.001663`** | `K = 0.5958` (`1p: 0.999400`) |
+| CCL Eq. (25) `[T ln(c T^{5/6}/rate)]^{2/3}` | 3 | `0.997953` / `0.003631` (`c = 1.2872`) | `0.999562` / `0.001735` | `K = 0.5627`, `c = 1.6472` |
+| KR24 Eq. (70)/(72) exact mode + Eq. (24) | 2 | **`0.998520` / `0.003087`** | `0.998084` / `0.003630` | `K = 0.6193` (`1p: 0.998083`) |
+| KR24 Eq. (14) printed + Eq. (24) | 2 | `0.998432` / `0.003177` | `0.997029` / `0.004520` | `K = 0.6253` (`1p: 0.996976`) |
 
 ### Scope Limits & Caveats
 
 - Mesoscale 2D scalar lattice model without particle inertia, finite relaxation time (`tau_rel -> 0` instantaneous avalanches), convection, or thermal softening; the `x^{3/2}` barrier law is a model input rather than derived from atomistic coordinates.
+- Baseline Revision 0/1 runs use `s_noise = 0.2` Gaussian initial site-stress noise whose row/column means lie in the exact null space of the Picard propagator; absolute `sigma_ss`, `sigma_c(0)`, `sigma_peak`, `f_mech_tot`, `mean_S`, and the avalanche exponent (`-0.561` vs `-0.435` on 34 points) depend on this preparation (see Section 5).
 - At high `T` and very low `gamma_dot` (`T = 0.050, gamma_dot = 1e-7`), `x_act = 0.714` becomes comparable to `y_i in [0.7, 1.3]`, leaving the asymptotic small-gap regime.
 - Aged brittle `sigma_peak` softening is noisier across `beta` (`R^2 = 0.963` vs `0.969` for `beta = 1.1`) than steady-state `Delta_sigma_ss`.
 - Empirical hazard fits from fixed-width `0.025` bins show slight Jensen curvature at small `T = 0.003` (`beta_app = 1.28–1.34`), disappearing as `T` widens the populated range (`beta_app = 1.506` at `T = 0.012, rate = 1e-4`).
@@ -194,7 +257,7 @@ PYTHONDONTWRITEBYTECODE=1 bash verify.sh
 PYTHONDONTWRITEBYTECODE=1 python3 tests/tamper_test.py
 ```
 
-`verify.py` uses pure Python 3 stdlib only, recomputing **631 independent checks** directly from `archive/solve.cpp`, `archive/results_0..3.json.gz`, `archive/manifest.json`, `submission/raw_metrics.json.gz`, `submission/results_summary.json`, and `submission/solve_fixed.cpp.gz` with byte-identical output (`check_output.txt`); `tests/tamper_test.py` catches **12/12** independent tampers. See [`archive/README.md`](archive/README.md) for the exact parity reproduction commands against `archive/results_{0,1,3}.json.gz`.
+`verify.py` uses pure Python 3 stdlib only, recomputing **6,320 independent checks** directly from `archive/solve.cpp`, `archive/results_0..3.json.gz`, `archive/manifest.json`, `submission/raw_metrics.json.gz` (preserved byte-for-byte from Revision 0), `submission/revision2_metrics.json.gz`, `submission/results_summary.json`, and `submission/solve_fixed.cpp.gz` with byte-identical output (`check_output.txt`); `tests/tamper_test.py` catches **15/15** independent tampers. See [`archive/README.md`](archive/README.md) for the exact parity reproduction commands against `archive/results_{0,1,3}.json.gz`.
 
 ## Verified References
 

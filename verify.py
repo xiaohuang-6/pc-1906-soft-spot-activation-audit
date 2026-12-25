@@ -177,6 +177,10 @@ def main():
     ok("scaled_upper_gamma_2_3" in cpp_txt, "missing exact incomplete-gamma KMC hazard")
     ok("-4.0 * qx * qx * qy * qy / (q2 * q2)" in cpp_txt, "missing exact Picard Eshelby propagator")
     ok("G_sr[i] = K.G[i] - inv_n" in cpp_txt, "missing strain-rate zero-mean unloading")
+    ok("col_ipr_pk" in cpp_txt and "band_ipr_pk" in cpp_txt, "missing isotropic band_ipr=max(row,col) fix")
+    ok('"--s-noise"' in cpp_txt and '"--strip-rc-means"' in cpp_txt, "missing initial-noise control flags")
+    ok(summary["solve_fixed_r01_cpp_sha256"] == "6f80821e134923cbe0175af092c27fc25061302b21089e45802b67514ce4de27",
+       "historical r0/r1 solve_fixed SHA-256 mismatch")
 
     # 5. Archive audit invariants (512 replicas, 384 finite-T saturated)
     arc = raw["archive_audit"]
@@ -508,28 +512,237 @@ def main():
         elif row["lambda_inf"] >= 6.0:
             ok(pct < -12.0 and rat > 1.1, "Suite B vs C slow-rate effect failed " + row["tag_picard"])
 
+    # 17. Revision 2 verification: parity v2, Picard null space, 104 band_ipr reruns,
+    #     strain-15 persistence, T=0 & Suite H & 34-pt Suite C zero-noise / strip_rc controls.
+    r2_gz = os.path.join(sub, "revision2_metrics.json.gz")
+    r2_bytes = gzip.open(r2_gz, "rb").read()
+    r2_raw = json.loads(r2_bytes.decode("utf-8"), parse_constant=reject_const)
+    check_no_nan_inf(r2_raw, "revision2_metrics")
+    r2_sha = hashlib.sha256(r2_bytes).hexdigest()
+    ok(r2_sha == summary["revision2_metrics_uncompressed_sha256"], "revision2_metrics SHA-256 mismatch")
+    ok(r2_raw["solve_fixed_cpp_sha256"] == cpp_sha, "revision2 solve_fixed SHA-256 mismatch")
+    ok(r2_raw["raw_metrics_r01_sha256"] == raw_sha, "revision2 raw_metrics r0/r1 SHA-256 mismatch")
+
+    p2 = r2_raw["parity_v2"]
+    for pk in ["sh0_rep0", "sh0_rep1", "sh3_rep0"]:
+        ok(p2[pk]["samples_exact"] and p2[pk]["events_exact"] and p2[pk]["trace_exact"],
+           "v2 parity failed on " + pk)
+    ok(p2["sh1_rep0"]["samples_exact"] and p2["sh1_rep0"]["events_exact"]
+       and p2["sh1_rep0"]["trace_diff_rows"] <= 1 and p2["sh1_rep0"]["max_trace_abs_diff"] < 1e-18,
+       "v2 parity failed on sh1_rep0")
+
+    # 17b. Independent Picard kernel null-space proof (row/col mean stress deviations strictly conserved)
+    def check_picard_null(L, cont_k=False):
+        half = L // 2
+        Gq = [[0.0] * L for _ in range(L)]
+        for mx in range(L):
+            kx = mx if mx <= half else mx - L
+            qx = float(kx) if cont_k else 2.0 * math.sin(math.pi * kx / L)
+            for my in range(L):
+                ky = my if my <= half else my - L
+                if kx == 0 and ky == 0:
+                    continue
+                qy = float(ky) if cont_k else 2.0 * math.sin(math.pi * ky / L)
+                q2 = qx * qx + qy * qy
+                Gq[my][mx] = -4.0 * qx * qx * qy * qy / (q2 * q2)
+        ctab = [[math.cos(2.0 * math.pi * a * b / L) for b in range(L)] for a in range(L)]
+        Tmat = [[sum(Gq[my][mx] * ctab[mx][dx] for mx in range(L)) for dx in range(half + 1)] for my in range(L)]
+        rg = [[0.0] * L for _ in range(L)]
+        for dy in range(half + 1):
+            for dx in range(half + 1):
+                val = sum(Tmat[my][dx] * ctab[my][dy] for my in range(L)) / (L * L)
+                rg[dy][dx] = rg[dy][(L - dx) % L] = rg[(L - dy) % L][dx] = rg[(L - dy) % L][(L - dx) % L] = val
+        sc = 1.0 / (-rg[0][0])
+        G = [[rg[dy][dx] * sc for dx in range(L)] for dy in range(L)]
+        mrs = max(abs(sum(G[dy])) for dy in range(L))
+        mcs = max(abs(sum(G[dy][dx] for dy in range(L))) for dx in range(L))
+        mkx = max(abs(Gq[my][0]) for my in range(L))
+        mky = max(abs(Gq[0][mx]) for mx in range(L))
+        return mrs, mcs, mkx, mky
+
+    for L_chk, ck_chk in [(48, False), (48, True)]:
+        mrs, mcs, mkx, mky = check_picard_null(L_chk, ck_chk)
+        ok(mrs < 1e-13 and mcs < 1e-13 and mkx == 0.0 and mky == 0.0,
+           "Picard null space check failed L=%d cont=%s" % (L_chk, ck_chk))
+
+    # 17c. All 104 same-seed B1 band_ipr reruns match raw_metrics bit-exact and satisfy band=max(row,col)
+    r2s = summary["revision2"]
+    b1 = r2_raw["band_ipr_reruns"]
+    ok(len(b1) == r2s["n_band_rerun_datasets"] == 104, "band_ipr rerun count != 104")
+    max_r2_err_kmc = 0.0
+    for tag, d2 in b1.items():
+        d1 = dss[tag]
+        ok(len(d2["replicas"]) == len(d1["replicas"]), "B1 replica count mismatch " + tag)
+        for rr2, rr1 in zip(d2["replicas"], d1["replicas"]):
+            ok(rr2["seed"] == rr1["seed"], "B1 seed mismatch " + tag)
+            ok(abs(rr2["stress_ss"] - rr1["stress_ss"]) == 0.0, "B1 stress_ss drift " + tag)
+            ok(abs(rr2["row_ipr_ss"] - rr1["row_ipr_ss"]) == 0.0, "B1 row_ipr_ss drift " + tag)
+            ok(abs(rr2["band_ipr_ss"] - max(rr2["row_ipr_ss"], rr2["col_ipr_ss"])) < 1e-12,
+               "B1 band_ipr_ss != max(row,col) " + tag)
+            if d2["mode"] == "kmc":
+                ok(abs(rr2["row_ipr_pk"] - rr1["row_ipr_pk"]) == 0.0, "B1 row_ipr_pk drift " + tag)
+                ok(abs(rr2["f_mech_tot_ss"] - rr1["f_mech_tot_ss"]) == 0.0, "B1 f_mech drift " + tag)
+                ok(abs(rr2["band_ipr_pk"] - max(rr2["row_ipr_pk"], rr2["col_ipr_pk"])) < 1e-12,
+                   "B1 band_ipr_pk != max(row,col) " + tag)
+                max_r2_err_kmc = max(max_r2_err_kmc, rr2["max_stress_err"])
+
+    def mean_f(rs, k):
+        return sum(r[k] for r in rs) / len(rs)
+
+    # Check quoted Suite D, Suite A, Suite E, Suite F, Suite G band_ipr updates
+    biu = r2s["band_ipr_updates"]
+    for kern in ["picard", "picard_cont", "trunc", "trunc_matched", "isolated"]:
+        tag = "D_%s_age045_T006_1p000em03" % kern
+        rs = b1[tag]["replicas"]
+        ok(abs(mean_f(rs, "band_ipr_pk") - biu["suite_d_age045_T006_1e3"][kern]["mean_band_ipr_pk"]) < 1e-6,
+           "Suite D band_ipr_pk mismatch " + kern)
+        ok(abs(mean_f(rs, "band_ipr_ss") - biu["suite_d_age045_T006_1e3"][kern]["mean_band_ipr_ss"]) < 1e-6,
+           "Suite D band_ipr_ss mismatch " + kern)
+    ok(biu["suite_d_age045_T006_1e3"]["picard"]["n_col_band_pk"] == 5, "D_picard col band count != 5")
+    ok(biu["suite_d_age045_T006_1e3"]["picard_cont"]["n_col_band_pk"] == 3, "D_picard_cont col band count != 3")
+    ok(biu["suite_d_age045_T006_1e3"]["picard"]["mean_band_ipr_pk"] > 35.0
+       and biu["suite_d_age045_T006_1e3"]["picard_cont"]["mean_band_ipr_pk"] > 25.0
+       and biu["suite_d_age045_T006_1e3"]["trunc"]["mean_band_ipr_pk"] < 1.05
+       and biu["suite_d_age045_T006_1e3"]["trunc_matched"]["mean_band_ipr_pk"] < 1.05,
+       "Suite D band_ipr contrast failed")
+    ok(abs(mean_f(b1["A_sw_arrhenius_sync_picard_1em3_T006_age045"]["replicas"], "band_ipr_ss")
+           - biu["suite_a_sweep"]["A_sw_arrhenius_sync_picard_1em3_T006_age045"]["mean_band_ipr_ss"]) < 1e-6,
+       "Suite A sweep band_ipr mismatch")
+    for L_f in [24, 32, 48, 64, 96]:
+        rs = b1["F_L%02d_age045_T006_1p000em03" % L_f]["replicas"]
+        ok(abs(mean_f(rs, "band_ipr_pk") - biu["suite_f_age045_T006_1e3"]["L%02d" % L_f]["mean_band_ipr_pk"]) < 1e-6,
+           "Suite F band_ipr_pk mismatch L=%d" % L_f)
+    ok(biu["suite_f_age045_T006_1e3"]["L96"]["mean_band_ipr_pk"] > 50.0, "Suite F L96 band_ipr_pk unexpected")
+    ok(abs(mean_f(b1["E_pic_age045_T006_1p000em03"]["replicas"], "band_ipr_pk")
+           - biu["suite_e_aging_T006_1e3"]["age045"]["mean_band_ipr_pk"]) < 1e-6,
+       "Suite E age045 band_ipr_pk mismatch")
+    ok(abs(mean_f(b1["E_pic_age045_T000_1p000em03"]["replicas"], "band_ipr_pk")
+           - biu["suite_e_aging_T000_1e3"]["age045"]["mean_band_ipr_pk"]) < 1e-6,
+       "Suite E T=0 age045 band_ipr_pk mismatch")
+    ok(abs(mean_f(b1["G_ext_age045_T006_1p000em03"]["replicas"], "band_ipr_pk")
+           - biu["suite_g_extremal"]["G_ext_age045_T006_1p000em03"]["mean_band_ipr_pk"]) < 1e-6,
+       "Suite G age045 band_ipr_pk mismatch")
+
+    # 17d. Noise controls (59 datasets): max_stress_err, strain-15 persistence, T=0, Suite H, 34-pt Suite C
+    nds = r2_raw["noise_control_datasets"]
+    ok(len(nds) == r2s["n_noise_control_datasets"] == 59, "noise control dataset count != 59")
+    for tag, d in nds.items():
+        for rr in d["replicas"]:
+            ok(abs(rr["band_ipr_pk"] - max(rr["row_ipr_pk"], rr["col_ipr_pk"])) < 1e-12,
+               "noise ds band_ipr_pk mismatch " + tag)
+            ok(abs(rr["band_ipr_ss"] - max(rr["row_ipr_ss"], rr["col_ipr_ss"])) < 1e-12,
+               "noise ds band_ipr_ss mismatch " + tag)
+            max_r2_err_kmc = max(max_r2_err_kmc, rr["max_stress_err"])
+    ok(max_r2_err_kmc < 1e-12 and abs(max_r2_err_kmc - r2s["max_rev2_kmc_stress_err"]) < 1e-15,
+       "rev2 max KMC stress error mismatch")
+
+    s15 = r2s["strain15_persistence"]
+    for t15 in ["N2_long15_T006_1p000em03", "NR_long15_T006_1p000em03", "N0_long15_T006_1p000em03"]:
+        ok(abs(mean_f(nds[t15]["replicas"], "stress_ss") - s15[t15]["mean_s_10_15"]) < 1e-9,
+           "strain15 stress mismatch " + t15)
+    ok(s15["N0_long15_T006_1p000em03"]["mean_s_10_15"] - s15["N2_long15_T006_1p000em03"]["mean_s_10_15"] > 0.025,
+       "strain-15 noise stress difference did not persist")
+    ok(abs(s15["NR_long15_T006_1p000em03"]["mean_s_10_15"] - s15["N0_long15_T006_1p000em03"]["mean_s_10_15"]) < 0.003,
+       "strip_rc_means=1 did not match s_noise=0 at strain 10..15")
+
+    t0c = r2s["t0_aqs_comparison"]
+    for t0t in ["C_pic_T000_1p000em01", "C_pic_T000_1p000em03", "C_pic_T000_1p000em05"]:
+        ok(abs(mean_f(nds["N0_" + t0t]["replicas"], "stress_ss") - t0c[t0t]["sigma_c0_s00"]) < 1e-9,
+           "T=0 zero-noise mismatch " + t0t)
+
+    shn = r2s["suite_h_noise_comparison"]
+    ok(len(shn) == 5, "suite_h_noise_comparison count != 5")
+    for row in shn:
+        suf = row["tag_suffix"]
+        xa_p0 = mean_f(nds["N0_H_spot_picard_" + suf]["replicas"], "xact_mean")
+        xa_i0 = mean_f(nds["N0_H_spot_isolated_" + suf]["replicas"], "xact_mean")
+        dr_p0 = mean_f(nds["N0_H_spot_picard_" + suf]["replicas"], "mean_dr_dx")
+        dr_i0 = mean_f(nds["N0_H_spot_isolated_" + suf]["replicas"], "mean_dr_dx")
+        ok(abs(100.0 * (xa_p0 - xa_i0) / xa_i0 - row["xact_pct_s00"]) < 1e-6, "Suite H N0 xact pct mismatch " + suf)
+        ok(abs(dr_p0 / dr_i0 - row["dr_dx_ratio_s00"]) < 1e-6, "Suite H N0 dr_dx ratio mismatch " + suf)
+
+    # Recompute 34-point paired Suite C fits for both s_noise=0.2 and s_noise=0.0
+    c34 = r2s["suite_c_34pt_noise_comparison"]
+    ok(c34["n_points"] == 34 and len(c34["points"]) == 34, "Suite C 34-pt count mismatch")
+    sc0_2 = mean_f(dss["C_pic_T000_1p000em03"]["replicas"], "stress_ss")
+    sc0_0 = mean_f(nds["N0_C_pic_T000_1p000em03"]["replicas"], "stress_ss")
+    pts34, ys2_34, ys0_34 = [], [], []
+    av2_34, av0_34 = [], []
+    for row in c34["points"]:
+        tag = row["tag"]
+        ss2 = mean_f(dss[tag]["replicas"], "stress_ss")
+        ss0 = mean_f(nds["N0_" + tag]["replicas"], "stress_ss")
+        ok(abs((sc0_2 - ss2) - row["delta_sigma_s02"]) < 1e-9, "c34 ds2 mismatch " + tag)
+        ok(abs((sc0_0 - ss0) - row["delta_sigma_s00"]) < 1e-9, "c34 ds0 mismatch " + tag)
+        pts34.append((row["T"], row["rate"]))
+        ys2_34.append(sc0_2 - ss2)
+        ys0_34.append(sc0_0 - ss0)
+        ftr2 = mean_f(dss[tag]["replicas"], "f_trig_mech_ss")
+        ftr0 = mean_f(nds["N0_" + tag]["replicas"], "f_trig_mech_ss")
+        S2 = mean_f(dss[tag]["replicas"], "mean_S_ss")
+        S0 = mean_f(nds["N0_" + tag]["replicas"], "mean_S_ss")
+        if ftr2 < 0.02 and 1.02 < S2 < 6.0:
+            av2_34.append((row["T"], row["rate"], S2))
+        if ftr0 < 0.02 and 1.02 < S0 < 6.0:
+            av0_34.append((row["T"], row["rate"], S0))
+    for lbl, ys_t in [("fits_s02_same_34pts", ys2_34), ("fits_s00_same_34pts", ys0_34)]:
+        for key, fn in [
+            ("kr24_eq70_72_exact_mode", kr24_xa_eq70_72_mode),
+            ("kr24_eq14_printed", kr24_xa_eq14_printed),
+            ("kr24_eq13_exact_mean", kr24_eq13_exact_mean_fast),
+        ]:
+            xs_t = [fn(T, rt) for T, rt in pts34]
+            _, _, r2_t, rmse_t = ols_fit(xs_t, ys_t)
+            ok(abs(r2_t - c34[lbl][key + "_eq24_2param"]["r2"]) < 1e-6
+               and abs(rmse_t - c34[lbl][key + "_eq24_2param"]["rmse"]) < 1e-6,
+               "c34 fit mismatch %s %s" % (lbl, key))
+    sl_av0, _, r2_av0, _ = ols_fit([math.log(kr24_xa_eq70_72_mode(T, rt)) for T, rt, _ in av0_34],
+                                   [math.log(S) for _, _, S in av0_34])
+    ok(abs(sl_av0 - c34["avalanche_S_vs_kr24_mode_s00"]["slope"]) < 1e-6
+       and abs(r2_av0 - c34["avalanche_S_vs_kr24_mode_s00"]["r2"]) < 1e-6,
+       "c34 N0 avalanche fit mismatch")
+
+    d_zn = r2s["suite_d_age045_zero_noise"]
+    ok(abs(mean_f(nds["N0_D_picard_age045_T006_1p000em03"]["replicas"], "band_ipr_pk")
+           - d_zn["picard"]["band_ipr_pk_s00"]) < 1e-6, "aged D picard N0 band_ipr mismatch")
+    ok(d_zn["picard"]["band_ipr_pk_s00"] > 10.0 and d_zn["trunc"]["band_ipr_pk_s00"] < 1.05,
+       "aged D N0 banding contrast failed")
+
     verdict = {
         "archive_verified_replicas": arch_rep_total,
+        "band_ipr_pk_D_picard": round(biu["suite_d_age045_T006_1e3"]["picard"]["mean_band_ipr_pk"], 2),
+        "band_ipr_pk_D_picard_cont": round(biu["suite_d_age045_T006_1e3"]["picard_cont"]["mean_band_ipr_pk"], 2),
+        "band_ipr_pk_F_L96": round(biu["suite_f_age045_T006_1e3"]["L96"]["mean_band_ipr_pk"], 2),
         "checks_passed": checks,
         "isolated_max_abs_err_f": round(max_ef, 6),
         "isolated_max_rel_err_xact": round(max_rx, 6),
         "js_ccl_r2_delta_sigma_th": round(r2_js, 6),
+        "kr24_eq13_mean_r2_s00_34pt": round(c34["fits_s00_same_34pts"]["kr24_eq13_exact_mean_eq24_2param"]["r2"], 6),
         "kr24_eq14_printed_r2": round(r2_kr_printed, 6),
         "kr24_eq70_72_mode_r2": round(r2_kr_exact, 6),
+        "kr24_eq70_72_mode_r2_s00_34pt": round(c34["fits_s00_same_34pts"]["kr24_eq70_72_exact_mode_eq24_2param"]["r2"], 6),
         "max_kmc_stress_err": float("%.6e" % max_err_kmc),
+        "max_rev2_kmc_stress_err": float("%.6e" % max_r2_err_kmc),
         "max_stress_err": float("%.6e" % max_err_all),
+        "n_band_rerun_datasets": len(b1),
         "n_datasets": len(dss),
+        "n_noise_control_datasets": len(nds),
         "problem": "PC-1906",
         "r2_avalanche_S_vs_kr24_mode": round(r2_s_km, 6),
         "r2_avalanche_vs_delta_sigma": round(r2_av_ds, 6),
         "r2_avalanche_vs_lambda_inf": round(r2_av_l, 6),
         "raw_metrics_sha256": raw_sha,
+        "revision2_metrics_sha256": r2_sha,
         "saddle_slope_isolated": round(sl_is, 4),
         "saddle_slope_picard": round(sl_ps, 4),
+        "sigma_c0_s00": round(sc0_0, 6),
+        "sigma_c0_s02": round(sc0_2, 6),
         "slope_avalanche_S_vs_kr24_mode": round(sl_s_km, 4),
+        "slope_avalanche_S_vs_kr24_mode_s00_34pt": round(sl_av0, 4),
         "solve_fixed_cpp_sha256": cpp_sha,
         "status": "PASS",
         "total_new_replicas": tot_reps,
+        "total_rev2_replicas": r2s["total_rev2_replicas"],
     }
     print(json.dumps(verdict, sort_keys=True))
 
